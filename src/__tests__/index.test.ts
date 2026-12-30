@@ -1,70 +1,71 @@
-import Telentir from '@silyze/telentir-sdk';
+import {
+  captureResult,
+  compareResults,
+  createFailureReport,
+  prepareTestCall,
+  ScenarioFixture,
+  validateScenario,
+} from '../index';
 
-jest.mock('@silyze/telentir-sdk');
+const fixture: ScenarioFixture = {
+  id: 'greeting-en',
+  name: 'English greeting',
+  category: 'language',
+  input: 'Greet the caller in English.',
+  expected: {
+    description: 'The response is an English greeting.',
+    expectedText: 'Hello, how can I help?',
+  },
+};
 
-describe('Telentir API Tests', () => {
-    let telentir: Telentir<any>;
-    const mockManager = {
-        // Ensure to include all required properties of ObjectManager
-        provider: 'test',
-        apiKey: 'fake_api_key',
-        apiBase: 'https://telentir.com/api',
-        remotes: [],
-        servers: [],
-        objectCache: {},
-        keyResponseCache: {},
-        relatedObjectsCache: {},
-        fetch: jest.fn(),
-        remoteName: 'remote',
-        stores: {},
-        getObject: jest.fn(),
-        decryptObject: jest.fn(),
-        getRelatedObjects: jest.fn(),
-        decryptRelatedObjects: jest.fn(),
-        getKey: jest.fn(),
-        insertKey: jest.fn(),
-        patchKey: jest.fn(),
-        deleteKey: jest.fn(),
-        decryptKey: jest.fn(),
-        insertObject: jest.fn(),
-        patchObject: jest.fn(),
-        deleteObject: jest.fn(),
-        refreshRemotes: jest.fn(),
-        refreshRoot: jest.fn(),
-        currentServerNames: [],
-        defaultCurrentServerName: 'server',
-        publishObject: jest.fn(),
-        unpublishObject: jest.fn(),
-        serverManagerOf: jest.fn(),
-        cacheObjectResponse: jest.fn(),
-        cacheKeyResponse: jest.fn(),
-        persistKeyContext: jest.fn(),
-        prepareObjectEncryption: jest.fn(),
-        encryptContent: jest.fn(),
-        resolveUrl: jest.fn(),
-        getCurrentServer: jest.fn(),
-        // Add other fields as needed
-    };
+describe('local voice-agent testing harness', () => {
+  it('prepares a test brief without starting a live call', () => {
+    expect(prepareTestCall(fixture)).toContain('Expected: The response is an English greeting.');
+  });
 
-    const config = {
-        apiKey: 'fake_api_key',
-        // Add any additional needed fields
-    };
+  it('rejects invalid fixtures before preparation', () => {
+    expect(validateScenario({ ...fixture, input: ' ' })).toContain('Scenario input is required.');
+    expect(() => prepareTestCall({ ...fixture, input: '' })).toThrow('Invalid scenario');
+  });
 
-    beforeAll(() => {
-        telentir = new Telentir(mockManager, config);
+  it('captures an exact expected result as successful', () => {
+    expect(captureResult(fixture, { status: 'success', observedText: 'Hello, how can I help?' }))
+      .toEqual({ scenarioId: fixture.id, status: 'success', observedText: 'Hello, how can I help?' });
+  });
+
+  it('turns an expected-text mismatch into a failure', () => {
+    expect(captureResult(fixture, { status: 'success', observedText: 'Bonjour' })).toMatchObject({
+      scenarioId: fixture.id,
+      status: 'failed',
+      details: 'Observed text did not match the expected text.',
     });
+  });
 
-    it('should prepare a test call', async () => {
-        (telentir.prepareCall as jest.Mock).mockResolvedValueOnce({ success: true });
+  it('compares regression results and preserves missing and unknown states', () => {
+    expect(compareResults(
+      [{ scenarioId: 'a', status: 'success' }, { scenarioId: 'b', status: 'unknown' }],
+      [{ scenarioId: 'a', status: 'failed' }, { scenarioId: 'c', status: 'unavailable' }],
+    )).toEqual([
+      { scenarioId: 'a', before: 'success', after: 'failed', changed: true },
+      { scenarioId: 'b', before: 'unknown', after: 'missing', changed: true },
+      { scenarioId: 'c', before: 'missing', after: 'unavailable', changed: true },
+    ]);
+  });
 
-        const result = await telentir.prepareCall();
-        expect(result).toEqual({ success: true });
+  it('creates a report that distinguishes pending, unavailable, and failed results', () => {
+    expect(createFailureReport([
+      { scenarioId: 'pass', status: 'success' },
+      { scenarioId: 'fail', status: 'failed' },
+      { scenarioId: 'waiting', status: 'pending' },
+      { scenarioId: 'no-data', status: 'unavailable' },
+      { scenarioId: 'not-known', status: 'unknown' },
+    ])).toEqual({
+      total: 5,
+      passed: 1,
+      failed: 1,
+      pending: 2,
+      unavailable: 1,
+      failures: [{ scenarioId: 'fail', status: 'failed', details: 'Scenario failed without additional details.' }],
     });
-
-    it('should handle errors when preparing a test call', async () => {
-        (telentir.prepareCall as jest.Mock).mockRejectedValueOnce(new Error('API error'));
-
-        await expect(telentir.prepareCall()).rejects.toThrow('API error');
-    });
+  });
 });
